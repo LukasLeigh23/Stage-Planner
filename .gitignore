@@ -1,0 +1,11 @@
+# Obsidian vault files
+*.md
+!CLAUDE.md
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+*.swp
