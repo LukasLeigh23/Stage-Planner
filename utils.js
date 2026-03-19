@@ -131,16 +131,21 @@ function drawCmds(ctx,cmds){
   ctx.stroke();
 }
 function isCompatible(a,b){
+  if(a.startsWith("custom_")||b.startsWith("custom_")) return a===b;
   var audio=function(t){return t.startsWith("audio");};
   var midi=function(t){return t.startsWith("midi");};
   if(audio(a)!==audio(b)) return false;
+  if(midi(a)!==midi(b)) return false;
   if(a==="midi-thru") return b==="midi-in";
   if(b==="midi-thru") return a==="midi-in";
   var out=function(t){return t.endsWith("-out");};
   var inn=function(t){return t.endsWith("-in");};
   return(out(a)&&inn(b))||(inn(a)&&out(b));
 }
-function connType(t){return t.startsWith("audio")?"audio":"midi";}
+function connType(t){
+  if(t.startsWith("custom_")) return t;
+  return t.startsWith("audio")?"audio":t.startsWith("cv")?"cv":"midi";
+}
 function inferEdge(sx,sy,dx,dy){
   var ex=dx-sx,ey=dy-sy;
   if(Math.abs(ex)>Math.abs(ey)) return ex>0?"left":"right";

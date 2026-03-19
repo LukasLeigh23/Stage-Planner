@@ -16,7 +16,7 @@ function GearSearchPanel({allGear,onAdd,onClose}){
   var [searchErr,setSearchErr]=useState(null);
   var [showManual,setShowManual]=useState(false);
   var [manual,setManual]=useState({name:"",wMM:"",dMM:"",color:"#1a1a2a",border:"#3b82f6",
-    ports:{ai:false,aol:false,aor:false,mi:false,mo:false,mt:false}});
+    ports:{ai:false,aol:false,aor:false,mi:false,mo:false,mt:false,cvi:false,cvo:false}});
   var inputRef=useRef(null);
   useEffect(function(){if(inputRef.current) inputRef.current.focus();},[]);
 
@@ -86,7 +86,7 @@ function GearSearchPanel({allGear,onAdd,onClose}){
       })
       .catch(function(){
         setConfirmForm({name:r.title,wMM:"",dMM:"",color:"#1a1a2a",border:"#3b82f6",
-          ports:{ai:false,aol:false,aor:false,mi:false,mo:false,mt:false},snippet:""});
+          ports:{ai:false,aol:false,aor:false,mi:false,mo:false,mt:false,cvi:false,cvo:false},snippet:""});
       })
       .finally(function(){ setSearching(false); });
   }
@@ -128,6 +128,8 @@ function GearSearchPanel({allGear,onAdd,onClose}){
       mi: t.includes("midi in")||t.includes("midi input"),
       mo: t.includes("midi out")||t.includes("midi output"),
       mt: t.includes("midi thru")||t.includes("midi through"),
+      cvi:t.includes("cv in")||t.includes("cv input")||t.includes("control voltage in"),
+      cvo:t.includes("cv out")||t.includes("cv output")||t.includes("control voltage out"),
     };
   }
   function buildPorts(pf){
@@ -138,6 +140,8 @@ function GearSearchPanel({allGear,onAdd,onClose}){
     if(pf.mi)  p.push({id:"mi", label:"MIDI In",  type:"midi-in",   edge:"back",frac:0.70});
     if(pf.mo)  p.push({id:"mo", label:"MIDI Out", type:"midi-out",  edge:"back",frac:0.78});
     if(pf.mt)  p.push({id:"mt", label:"MIDI Thru",type:"midi-thru", edge:"back",frac:0.86});
+    if(pf.cvi) p.push({id:"cvi",label:"CV In",    type:"cv-in",     edge:"back",frac:0.20});
+    if(pf.cvo) p.push({id:"cvo",label:"CV Out",   type:"cv-out",    edge:"back",frac:0.12});
     return p;
   }
   function addFromForm(){
@@ -155,15 +159,23 @@ function GearSearchPanel({allGear,onAdd,onClose}){
       wMM:w,dMM:d,color:manual.color,border:manual.border,
       ports:buildPorts(manual.ports)});
     setManual({name:"",wMM:"",dMM:"",color:"#1a1a2a",border:"#3b82f6",
-      ports:{ai:false,aol:false,aor:false,mi:false,mo:false,mt:false}});
+      ports:{ai:false,aol:false,aor:false,mi:false,mo:false,mt:false,cvi:false,cvo:false}});
     setShowManual(false);
   }
 
   var iS={background:"#0d1117",border:"1px solid #30363d",borderRadius:5,color:"#e0e0e0",
     padding:"4px 8px",fontSize:11,fontFamily:"monospace",width:"100%",boxSizing:"border-box"};
   var lS={fontSize:10,color:"#8b949e",display:"block",marginBottom:2};
-  var PORT_LABELS=[["ai","Audio In"],["aol","Out L"],["aor","Out R"],["mi","MIDI In"],["mo","MIDI Out"],["mt","MIDI Thru"]];
-  function portColor(k){return PORT_COLORS[k==="ai"?"audio-in":k==="aol"||k==="aor"?"audio-out":k==="mi"?"midi-in":k==="mo"?"midi-out":"midi-thru"];}
+  var PORT_LABELS=[["ai","Audio In"],["aol","Out L"],["aor","Out R"],["mi","MIDI In"],["mo","MIDI Out"],["mt","MIDI Thru"],["cvi","CV In"],["cvo","CV Out"]];
+  function portColor(k){
+    if(k==="ai") return PORT_COLORS["audio-in"];
+    if(k==="aol"||k==="aor") return PORT_COLORS["audio-out"];
+    if(k==="mi") return PORT_COLORS["midi-in"];
+    if(k==="mo") return PORT_COLORS["midi-out"];
+    if(k==="cvi") return PORT_COLORS["cv-in"];
+    if(k==="cvo") return PORT_COLORS["cv-out"];
+    return PORT_COLORS["midi-thru"];
+  }
 
   return(
     <div onMouseDown={function(e){e.stopPropagation();}}
@@ -325,11 +337,66 @@ function GearSearchPanel({allGear,onAdd,onClose}){
 }
 
 // ── MY SET PANEL ──────────────────────────────────────────────────────────────
-function MySetPanel({allGear,mySetIds,onToggle,onSelectAll,onDeselectAll,onResize,sizeOverrides,onClose}){
+var STATIC_PORT_TYPES=[
+  {key:"ai",  label:"Audio In",  type:"audio-in",  edge:"back"},
+  {key:"ao",  label:"Audio Out", type:"audio-out", edge:"back"},
+  {key:"mi",  label:"MIDI In",   type:"midi-in",   edge:"back"},
+  {key:"mo",  label:"MIDI Out",  type:"midi-out",  edge:"back"},
+  {key:"mt",  label:"MIDI Thru", type:"midi-thru", edge:"back"},
+  {key:"cvi", label:"CV In",     type:"cv-in",     edge:"back"},
+  {key:"cvo", label:"CV Out",    type:"cv-out",    edge:"back"},
+];
+var CUSTOM_COLOR_PALETTE=[
+  "#ef4444","#ec4899","#f472b6","#d946ef","#8b5cf6","#6366f1",
+  "#0ea5e9","#14b8a6","#10b981","#84cc16","#fb923c","#e11d48",
+  "#7c3aed","#2563eb","#059669","#b45309","#0891b2","#7e22ce",
+  "#be123c","#4f46e5","#0f766e","#15803d","#b91c1c","#9333ea",
+  "#0284c7","#16a34a","#c2410c","#1d4ed8","#15803d","#9f1239",
+];
+function pickUnusedColor(customPortTypes){
+  var used=new Set(Object.values(PORT_COLORS).concat((customPortTypes||[]).map(function(c){return c.color;})));
+  var free=CUSTOM_COLOR_PALETTE.filter(function(c){return !used.has(c);});
+  if(free.length) return free[Math.floor(Math.random()*free.length)];
+  // All palette colors used — generate a random hue
+  return "hsl("+Math.floor(Math.random()*360)+",70%,55%)";
+}
+function countsFromPorts(ports,allPortTypes){
+  var c={};
+  allPortTypes.forEach(function(pt){c[pt.key]=0;});
+  (ports||[]).forEach(function(p){
+    var match=allPortTypes.find(function(pt){return pt.type===p.type;});
+    if(match) c[match.key]=(c[match.key]||0)+1;
+  });
+  return c;
+}
+function portsFromCounts(counts,allPortTypes){
+  var ports=[];
+  var total=allPortTypes.reduce(function(s,pt){return s+(counts[pt.key]||0);},0);
+  var idx=0;
+  allPortTypes.forEach(function(pt){
+    var n=counts[pt.key]||0;
+    for(var i=0;i<n;i++){
+      var id=n===1?pt.key:pt.key+"_"+i;
+      var label=n===1?pt.label:pt.label+" "+(i+1);
+      ports.push({id:id,label:label,type:pt.type,edge:pt.edge,
+        frac:total<=1?0.5:parseFloat(((idx+1)/(total+1)).toFixed(3))});
+      idx++;
+    }
+  });
+  return ports;
+}
+function MySetPanel({allGear,mySetIds,onToggle,onSelectAll,onDeselectAll,onResize,sizeOverrides,customPortTypes,onAddCustomPortType,onDeleteCustomPortType,onClose}){
   var [editingId,setEditingId]=useState(null);
   var [editW,setEditW]=useState("");
   var [editD,setEditD]=useState("");
+  var [editCounts,setEditCounts]=useState({});
+  var [newTypeName,setNewTypeName]=useState("");
   var [search,setSearch]=useState("");
+  var allPortTypes=useMemo(function(){
+    return STATIC_PORT_TYPES.concat((customPortTypes||[]).map(function(cpt){
+      return {key:cpt.type,label:cpt.label,type:cpt.type,edge:"back"};
+    }));
+  },[customPortTypes]);
   var displayGear=useMemo(function(){
     var q=search.trim().toLowerCase();
     if(!q) return allGear.slice();
@@ -340,6 +407,27 @@ function MySetPanel({allGear,mySetIds,onToggle,onSelectAll,onDeselectAll,onResiz
   var cats=[...new Set(displayGear.map(function(g){return g.category||"Other";}))].sort();
   var inpS={width:46,background:"#0d1117",border:"1px solid #30363d",borderRadius:3,
     color:"#e0e0e0",padding:"1px 4px",fontSize:9,fontFamily:"monospace"};
+  function startEdit(g){
+    setEditingId(g.id);
+    setEditW(String(g.wMM));
+    setEditD(String(g.dMM));
+    setEditCounts(countsFromPorts(g.ports,allPortTypes));
+  }
+  function saveEdit(g){
+    var w=parseInt(editW),d=parseInt(editD);
+    var ports=portsFromCounts(editCounts,allPortTypes);
+    if(w>0&&d>0) onResize(g.id,w,d,ports);
+    else onResize(g.id,null,null,ports);
+    setEditingId(null);
+  }
+  function createCustomType(){
+    var name=newTypeName.trim();
+    if(!name) return;
+    var color=pickUnusedColor(customPortTypes);
+    var typeKey="custom_"+Date.now();
+    onAddCustomPortType({key:typeKey,label:name,type:typeKey,color:color,edge:"back"});
+    setNewTypeName("");
+  }
   return(
     <div onMouseDown={function(e){e.stopPropagation();}}
       style={{position:"absolute",top:0,left:0,width:300,height:"100%",
@@ -360,7 +448,7 @@ function MySetPanel({allGear,mySetIds,onToggle,onSelectAll,onDeselectAll,onResiz
             color:"#e0e0e0",padding:"4px 8px",fontSize:11,fontFamily:"monospace",
             boxSizing:"border-box"}}/>
         <div style={{fontSize:9,color:"#444",marginTop:4}}>
-          Tick to show in toolbar · ✏ to resize · {mySetIds.size} selected
+          Tick to show in toolbar · ✏ to edit size &amp; ports · {mySetIds.size} selected
         </div>
       </div>
       <div style={{flex:1,overflowY:"auto"}}>
@@ -377,52 +465,117 @@ function MySetPanel({allGear,mySetIds,onToggle,onSelectAll,onDeselectAll,onResiz
                 var isEditing=editingId===g.id;
                 var hasOverride=sizeOverrides&&sizeOverrides[g.id];
                 return(
-                  <div key={g.id} style={{display:"flex",alignItems:"center",gap:8,
-                    padding:"6px 14px",borderBottom:"1px solid #1a1f26"}}
-                    onMouseEnter={function(e){e.currentTarget.style.background="#1c2128";}}
-                    onMouseLeave={function(e){e.currentTarget.style.background="transparent";}}>
-                    <input type="checkbox" checked={mySetIds.has(g.id)} onChange={function(){onToggle(g.id);}}
-                      style={{accentColor:"#58a6ff",cursor:"pointer",flexShrink:0}}/>
-                    <svg width={Math.max(24,g.wMM*0.045)} height={Math.max(14,g.dMM*0.045)} style={{flexShrink:0,pointerEvents:"none"}}>
-                      <rect width="100%" height="100%" fill={g.color} stroke={g.border} strokeWidth={1} rx={1}/>
-                    </svg>
-                    <div style={{flex:1,minWidth:0}}>
-                      <div style={{fontSize:11,color:"#e0e0e0",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
-                        {g.name||"(Breakout)"}
+                  <div key={g.id} style={{borderBottom:"1px solid #1a1f26"}}
+                    onMouseEnter={function(e){if(!isEditing)e.currentTarget.style.background="#1c2128";}}
+                    onMouseLeave={function(e){if(!isEditing)e.currentTarget.style.background="transparent";}}>
+                    <div style={{display:"flex",alignItems:"center",gap:8,padding:"6px 14px"}}>
+                      <input type="checkbox" checked={mySetIds.has(g.id)} onChange={function(){onToggle(g.id);}}
+                        style={{accentColor:"#58a6ff",cursor:"pointer",flexShrink:0}}/>
+                      <svg width={Math.max(24,g.wMM*0.045)} height={Math.max(14,g.dMM*0.045)} style={{flexShrink:0,pointerEvents:"none"}}>
+                        <rect width="100%" height="100%" fill={g.color} stroke={g.border} strokeWidth={1} rx={1}/>
+                      </svg>
+                      <div style={{flex:1,minWidth:0}}>
+                        <div style={{fontSize:11,color:"#e0e0e0",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
+                          {g.name||"(Breakout)"}
+                        </div>
+                        <div style={{fontSize:9,color:"#444",display:"flex",alignItems:"center",gap:4}}>
+                          <span style={{color:hasOverride?"#58a6ff":"#444"}}>{g.wMM}×{g.dMM}mm</span>
+                          <span>· {g.ports.length}p</span>
+                          <button onClick={function(){isEditing?setEditingId(null):startEdit(g);}}
+                            style={{background:"none",border:"none",color:isEditing?"#f0883e":"#555",cursor:"pointer",
+                              fontSize:10,padding:"0 2px",lineHeight:1,flexShrink:0}}
+                            title={isEditing?"Cancel edit":"Edit size & ports"}>{isEditing?"✕":"✏"}</button>
+                        </div>
                       </div>
-                      {isEditing?(
-                        <div style={{display:"flex",alignItems:"center",gap:3,marginTop:3,flexWrap:"wrap"}}>
+                    </div>
+                    {isEditing&&(
+                      <div style={{padding:"0 14px 10px",background:"#0d1117",borderTop:"1px solid #21262d"}}>
+                        {/* Dimensions */}
+                        <div style={{display:"flex",alignItems:"center",gap:4,marginTop:8,marginBottom:8}}>
+                          <span style={{fontSize:9,color:"#8b949e",width:28}}>Size</span>
                           <input type="number" value={editW} onChange={function(e){setEditW(e.target.value);}} style={inpS} placeholder="W"/>
                           <span style={{fontSize:9,color:"#555"}}>×</span>
                           <input type="number" value={editD} onChange={function(e){setEditD(e.target.value);}} style={inpS} placeholder="D"/>
                           <span style={{fontSize:9,color:"#555"}}>mm</span>
-                          <button onClick={function(){
-                            var w=parseInt(editW),d=parseInt(editD);
-                            if(w>0&&d>0) onResize(g.id,w,d);
-                            setEditingId(null);
-                          }} style={{background:"#238636",border:"none",color:"#fff",borderRadius:3,padding:"1px 6px",fontSize:9,cursor:"pointer"}}>✓</button>
-                          <button onClick={function(){setEditingId(null);}}
-                            style={{background:"none",border:"none",color:"#555",fontSize:12,cursor:"pointer",padding:"0 2px",lineHeight:1}}>✕</button>
-                          {hasOverride&&(
-                            <button onClick={function(){onResize(g.id,null,null);setEditingId(null);}}
-                              style={{background:"none",border:"none",color:"#f85149",fontSize:9,cursor:"pointer",padding:"0 2px"}}
-                              title="Reset to default size">↺</button>
+                        </div>
+                        {/* Port editor */}
+                        <div style={{borderTop:"1px solid #21262d",paddingTop:6}}>
+                          <div style={{fontSize:9,color:"#555",marginBottom:5}}>Ports (click + to add, dot to remove)</div>
+                          {allPortTypes.map(function(pt){
+                            var n=editCounts[pt.key]||0;
+                            var col=PORT_COLORS[pt.type]||"#888";
+                            return(
+                              <div key={pt.key} style={{display:"flex",alignItems:"center",gap:3,marginBottom:4}}>
+                                <span style={{fontSize:9,color:col,width:54,flexShrink:0}}>{pt.label}</span>
+                                <div style={{display:"flex",gap:2,flexWrap:"wrap",alignItems:"center",flex:1}}>
+                                  {Array.from({length:n}).map(function(_,i){
+                                    return(
+                                      <button key={i} title={"Remove "+(n===1?pt.label:pt.label+" "+(i+1))}
+                                        onClick={function(){setEditCounts(function(c){return Object.assign({},c,{[pt.key]:Math.max(0,(c[pt.key]||0)-1)});});}}
+                                        style={{background:"#21262d",border:"1px solid "+col,borderRadius:3,
+                                          color:col,cursor:"pointer",fontSize:8,padding:"1px 4px",lineHeight:1,
+                                          display:"flex",alignItems:"center",gap:2}}>
+                                        <svg width={6} height={6}><circle cx={3} cy={3} r={2.5} fill={col}/></svg>×
+                                      </button>
+                                    );
+                                  })}
+                                  <button onClick={function(){setEditCounts(function(c){return Object.assign({},c,{[pt.key]:(c[pt.key]||0)+1});});}}
+                                    style={{background:"#21262d",border:"1px solid #30363d",borderRadius:3,
+                                      color:"#8b949e",cursor:"pointer",fontSize:10,padding:"0px 5px",lineHeight:"16px"}}>+</button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {/* Create new custom port type */}
+                        <div style={{borderTop:"1px solid #21262d",paddingTop:6,marginTop:4}}>
+                          <div style={{fontSize:9,color:"#555",marginBottom:4}}>New send/return type</div>
+                          <div style={{display:"flex",gap:4,alignItems:"center"}}>
+                            <input value={newTypeName} onChange={function(e){setNewTypeName(e.target.value);}}
+                              onKeyDown={function(e){if(e.key==="Enter")createCustomType();}}
+                              placeholder="e.g. Aux Send, FX Loop…"
+                              style={{flex:1,background:"#0d1117",border:"1px solid #30363d",borderRadius:3,
+                                color:"#e0e0e0",padding:"2px 6px",fontSize:9,fontFamily:"monospace"}}/>
+                            <button onClick={createCustomType}
+                              style={{background:"#1f3a5c",border:"1px solid #3b82f6",color:"#93c5fd",
+                                borderRadius:3,padding:"2px 7px",fontSize:9,cursor:"pointer",whiteSpace:"nowrap"}}>+ Create</button>
+                          </div>
+                          {(customPortTypes||[]).length>0&&(
+                            <div style={{marginTop:5,display:"flex",flexWrap:"wrap",gap:3}}>
+                              {(customPortTypes||[]).map(function(cpt){
+                                return(
+                                  <span key={cpt.type} style={{display:"inline-flex",alignItems:"center",gap:3,
+                                    background:"#21262d",border:"1px solid "+cpt.color,borderRadius:3,
+                                    padding:"1px 5px",fontSize:8}}>
+                                    <svg width={6} height={6}><circle cx={3} cy={3} r={2.5} fill={cpt.color}/></svg>
+                                    <span style={{color:cpt.color}}>{cpt.label}</span>
+                                    <button onClick={function(){onDeleteCustomPortType(cpt.type);}}
+                                      style={{background:"none",border:"none",color:"#555",cursor:"pointer",
+                                        fontSize:9,padding:0,lineHeight:1}}
+                                      title={"Delete "+cpt.label+" type"}>×</button>
+                                  </span>
+                                );
+                              })}
+                            </div>
                           )}
                         </div>
-                      ):(
-                        <div style={{fontSize:9,color:"#444",display:"flex",alignItems:"center",gap:4}}>
-                          <span style={{color:hasOverride?"#58a6ff":"#444"}}>{g.wMM}×{g.dMM}mm</span>
-                          <span>· {g.ports.length}p</span>
-                          <button onClick={function(){
-                            setEditingId(g.id);
-                            setEditW(String(g.wMM));
-                            setEditD(String(g.dMM));
-                          }} style={{background:"none",border:"none",color:"#555",cursor:"pointer",
-                            fontSize:10,padding:"0 2px",lineHeight:1,flexShrink:0}}
-                            title="Resize this item">✏</button>
+                        {/* Save / reset */}
+                        <div style={{display:"flex",gap:4,marginTop:8}}>
+                          <button onClick={function(){saveEdit(g);}}
+                            style={{background:"#238636",border:"none",color:"#fff",borderRadius:3,
+                              padding:"3px 10px",fontSize:9,cursor:"pointer",flex:1}}>Save</button>
+                          <button onClick={function(){setEditingId(null);}}
+                            style={{background:"#21262d",border:"1px solid #30363d",color:"#8b949e",
+                              borderRadius:3,padding:"3px 8px",fontSize:9,cursor:"pointer"}}>Cancel</button>
+                          {hasOverride&&(
+                            <button onClick={function(){onResize(g.id,null,null,null);setEditingId(null);}}
+                              style={{background:"none",border:"1px solid #f85149",color:"#f85149",
+                                borderRadius:3,padding:"3px 6px",fontSize:9,cursor:"pointer"}}
+                              title="Reset to defaults">↺</button>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -497,88 +650,439 @@ function SetsPanel({savedSets,currentName,onSave,onLoad,onDelete,onExportJSON,on
 }
 
 // ── MIXER DIAGRAM PANEL ───────────────────────────────────────────────────────
-function MixerDiagramPanel({mixerInst, mixerDef, conns, placed, allGear, onClose}){
-  function getConn(portId){
-    return conns.find(function(c){
-      return (c.dstInstance===mixerInst.instanceId&&c.dstPort===portId)||
-             (c.srcInstance===mixerInst.instanceId&&c.srcPort===portId);
-    })||null;
+function MixerDiagramPanel({mixerInst, mixerDef, mixerDefActual, conns, placed, allGear, onClose}){
+  // Find ALL connections involving this mixer by instanceId (not by port ID)
+  var allMixerConns=conns.filter(function(c){
+    return c.srcInstance===mixerInst.instanceId||c.dstInstance===mixerInst.instanceId;
+  });
+
+  // Resolve a port label from the actual def first, then the fallback def
+  function mixerPortLabel(portId){
+    var defs=[mixerDefActual,mixerDef].filter(Boolean);
+    for(var i=0;i<defs.length;i++){
+      var p=(defs[i].ports||[]).find(function(p){return p.id===portId;});
+      if(p) return p.label;
+    }
+    return portId;
   }
-  function connLabel(conn,portId){
-    if(!conn) return null;
-    var otherId=conn.srcInstance===mixerInst.instanceId?conn.dstInstance:conn.srcInstance;
-    var otherPort=conn.srcInstance===mixerInst.instanceId?conn.dstPort:conn.srcPort;
+  function mixerPortType(portId){
+    var defs=[mixerDefActual,mixerDef].filter(Boolean);
+    for(var i=0;i<defs.length;i++){
+      var p=(defs[i].ports||[]).find(function(p){return p.id===portId;});
+      if(p) return p.type;
+    }
+    return "audio";
+  }
+
+  // Build one row per connection
+  var connRows=allMixerConns.map(function(c){
+    var isSrc=c.srcInstance===mixerInst.instanceId;
+    var myPortId=isSrc?c.srcPort:c.dstPort;
+    var otherId=isSrc?c.dstInstance:c.srcInstance;
+    var otherPortId=isSrc?c.dstPort:c.srcPort;
     var otherPg=placed.find(function(p){return p.instanceId===otherId;});
     var otherDef=otherPg?allGear.find(function(g){return g.id===otherPg.gearId;}):null;
-    var otherPortDef=otherDef?otherDef.ports.find(function(p){return p.id===otherPort;}):null;
-    return otherDef?(otherDef.name+(otherPortDef?" · "+otherPortDef.label:"")):null;
+    var otherPortDef=otherDef?(otherDef.ports||[]).find(function(p){return p.id===otherPortId;}):null;
+    return{
+      myPortId:myPortId,
+      myPortLabel:mixerPortLabel(myPortId),
+      myPortType:mixerPortType(myPortId),
+      direction:isSrc?"out":"in",
+      deviceName:otherDef?otherDef.name:"Unknown device",
+      devicePortLabel:otherPortDef?otherPortDef.label:otherPortId,
+    };
+  });
+  connRows.sort(function(a,b){
+    if(a.direction!==b.direction) return a.direction==="in"?-1:1;
+    return a.myPortId<b.myPortId?-1:1;
+  });
+
+  // Unconnected ch ports from the mixer definition
+  var connectedPortIds={};
+  allMixerConns.forEach(function(c){
+    var pid=c.srcInstance===mixerInst.instanceId?c.srcPort:c.dstPort;
+    connectedPortIds[pid]=true;
+  });
+  var channels=(mixerDef.ports||[]).filter(function(p){return /^ch/.test(p.id);});
+  var unconnectedChs=channels.filter(function(p){return !connectedPortIds[p.id];});
+  var usedChs=channels.length-unconnectedChs.length;
+
+  return(
+    <div onMouseDown={function(e){e.stopPropagation();}}
+      style={{position:"absolute",top:14,left:"50%",transform:"translateX(-50%)",
+        width:440,maxHeight:"80%",background:"#161b22",border:"1px solid #30363d",
+        borderRadius:8,boxShadow:"0 8px 32px #000c",zIndex:30,
+        display:"flex",flexDirection:"column",overflow:"hidden"}}>
+      <div style={{display:"flex",alignItems:"center",padding:"10px 14px",borderBottom:"1px solid #30363d",flexShrink:0}}>
+        <div style={{flex:1}}>
+          <div style={{fontWeight:"bold",fontSize:13,color:"#58a6ff"}}>{mixerDef.name} — Connection Directory</div>
+          <div style={{fontSize:10,color:"#555",marginTop:2}}>
+            {connRows.length} connection{connRows.length!==1?"s":""} · {usedChs}/{channels.length} channels used
+          </div>
+        </div>
+        <button onClick={onClose} style={{background:"none",border:"none",color:"#666",cursor:"pointer",fontSize:18}}>×</button>
+      </div>
+      <div style={{overflowY:"auto",flex:1}}>
+        {connRows.length===0&&(
+          <div style={{padding:"20px 14px",color:"#555",fontSize:12,textAlign:"center",fontStyle:"italic"}}>
+            No cables connected to this mixer yet.
+          </div>
+        )}
+        {connRows.length>0&&(
+          <div>
+            <div style={{padding:"5px 14px 3px",fontSize:9,color:"#555",fontWeight:"bold",
+              letterSpacing:1,textTransform:"uppercase",background:"#0d1117",
+              borderTop:"1px solid #21262d",borderBottom:"1px solid #21262d"}}>Active Connections</div>
+            {connRows.map(function(row,i){
+              var col=PORT_COLORS[row.myPortType]||"#888";
+              return(
+                <div key={i} style={{display:"flex",alignItems:"center",gap:8,
+                  padding:"7px 14px",borderBottom:"1px solid #1a1f26"}}>
+                  <svg width={8} height={8} style={{flexShrink:0}}>
+                    <circle cx={4} cy={4} r={3} fill={col}/>
+                  </svg>
+                  <span style={{width:80,fontSize:11,color:"#8b949e",flexShrink:0}}>{row.myPortLabel}</span>
+                  <span style={{fontSize:11,color:row.direction==="in"?"#4caf50":"#ff9800",
+                    flexShrink:0,width:20,textAlign:"center"}}>{row.direction==="in"?"←":"→"}</span>
+                  <span style={{fontSize:11,color:"#e0e0e0",flex:1}}>{row.deviceName}</span>
+                  <span style={{fontSize:11,color:"#555",flexShrink:0}}>· {row.devicePortLabel}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {unconnectedChs.length>0&&(
+          <div>
+            <div style={{padding:"5px 14px 3px",fontSize:9,color:"#555",fontWeight:"bold",
+              letterSpacing:1,textTransform:"uppercase",background:"#0d1117",
+              borderTop:"1px solid #21262d",borderBottom:"1px solid #21262d"}}>
+              Unused Channels ({unconnectedChs.length})
+            </div>
+            {unconnectedChs.map(function(port){
+              var col=PORT_COLORS[port.type]||"#888";
+              return(
+                <div key={port.id} style={{display:"flex",alignItems:"center",gap:8,
+                  padding:"5px 14px",borderBottom:"1px solid #1a1f26"}}>
+                  <svg width={8} height={8} style={{flexShrink:0}}>
+                    <circle cx={4} cy={4} r={3} fill="#333" stroke={col} strokeWidth={1}/>
+                  </svg>
+                  <span style={{fontSize:11,color:"#3a3a3a"}}>{port.label}</span>
+                  <span style={{fontSize:11,color:"#2a2a2a",marginLeft:"auto",fontStyle:"italic"}}>— unconnected</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── PACKING LIST PANEL ────────────────────────────────────────────────────────
+function PackingListPanel({placed, conns, allGear, onClose}){
+  var [checked, setChecked] = useState({});
+  function toggle(key){ setChecked(function(prev){ var n=Object.assign({},prev); n[key]=!n[key]; return n; }); }
+
+  // Group placed gear by category
+  var byCategory = {};
+  placed.forEach(function(pg){
+    var def = allGear.find(function(g){ return g.id===pg.gearId; });
+    if(!def) return;
+    var cat = def.category||"Other";
+    if(!byCategory[cat]) byCategory[cat]=[];
+    byCategory[cat].push({pg:pg, def:def});
+  });
+
+  // Build cable list with estimated lengths
+  var cables = conns.map(function(c){
+    var si=placed.find(function(pg){ return pg.instanceId===c.srcInstance; });
+    var di=placed.find(function(pg){ return pg.instanceId===c.dstInstance; });
+    if(!si||!di) return null;
+    var sd=allGear.find(function(g){ return g.id===si.gearId; });
+    var dd=allGear.find(function(g){ return g.id===di.gearId; });
+    if(!sd||!dd) return null;
+    var sp_=sd.ports.find(function(p){ return p.id===c.srcPort; });
+    var dp_=dd.ports.find(function(p){ return p.id===c.dstPort; });
+    var dist=(Math.abs(si.xMM-di.xMM)+sd.wMM/2)+(Math.abs(si.yMM-di.yMM)+sd.dMM/2);
+    var estM = Math.ceil(dist*1.4/1000*2)/2; // +40% slack, round to 0.5m
+    if(estM<0.5) estM=0.5;
+    return {
+      id:c.id, type:c.type,
+      from:sd.name+(sp_?" · "+sp_.label:""),
+      to:dd.name+(dp_?" · "+dp_.label:""),
+      estM:estM
+    };
+  }).filter(Boolean);
+
+  var audioCables = cables.filter(function(c){ return c.type==="audio"; });
+  var midiCables  = cables.filter(function(c){ return c.type==="midi"; });
+  var totalAudioM = audioCables.reduce(function(s,c){ return s+c.estM; },0);
+  var totalMidiM  = midiCables.reduce(function(s,c){ return s+c.estM; },0);
+
+  function exportTxt(){
+    var lines=["PACKING LIST — "+new Date().toLocaleDateString(),""];
+    Object.keys(byCategory).sort().forEach(function(cat){
+      lines.push("=== "+cat.toUpperCase()+" ===");
+      byCategory[cat].forEach(function(item){
+        lines.push("  [ ] "+item.def.name+"  ("+item.def.wMM+"x"+item.def.dMM+"mm)");
+      });
+      lines.push("");
+    });
+    lines.push("=== CABLES ===");
+    if(audioCables.length){ lines.push("--- Audio (est. "+totalAudioM.toFixed(1)+"m total) ---");
+      audioCables.forEach(function(c){ lines.push("  [ ] "+c.estM+"m  "+c.from+" → "+c.to); }); }
+    if(midiCables.length){ lines.push("--- MIDI (est. "+totalMidiM.toFixed(1)+"m total) ---");
+      midiCables.forEach(function(c){ lines.push("  [ ] "+c.estM+"m  "+c.from+" → "+c.to); }); }
+    var blob=new Blob([lines.join("\n")],{type:"text/plain"});
+    var a=document.createElement("a"); a.href=URL.createObjectURL(blob);
+    a.download="packing-list.txt"; a.click();
   }
 
-  var channels=mixerDef.ports.filter(function(p){return /^ch/.test(p.id);});
-  var auxSends=mixerDef.ports.filter(function(p){return /^as/.test(p.id);});
-  var auxRets =mixerDef.ports.filter(function(p){return /^ar/.test(p.id);});
-  var mains   =mixerDef.ports.filter(function(p){return p.id==="ml"||p.id==="mr";});
+  var catKeys = Object.keys(byCategory).sort();
+  var PANEL_STYLE = {position:"absolute",top:14,right:14,width:340,maxHeight:"82vh",
+    background:"#161b22",border:"1px solid #30363d",borderRadius:8,
+    boxShadow:"0 8px 32px #000c",zIndex:25,display:"flex",flexDirection:"column",overflow:"hidden"};
 
-  var usedChs=channels.filter(function(p){return !!getConn(p.id);}).length;
-  var totalPorts=mixerDef.ports.length;
-  var usedPorts=mixerDef.ports.filter(function(p){return !!getConn(p.id);}).length;
-
-  function Section({title, ports}){
-    if(!ports.length) return null;
+  function CheckRow({rowKey, label, sub, color}){
+    var done=!!checked[rowKey];
     return(
-      <div style={{marginBottom:2}}>
-        <div style={{padding:"5px 14px 3px",fontSize:9,color:"#555",fontWeight:"bold",
-          letterSpacing:1,textTransform:"uppercase",background:"#0d1117",
-          borderTop:"1px solid #21262d",borderBottom:"1px solid #21262d"}}>{title}</div>
-        {ports.map(function(port){
-          var c=getConn(port.id);
-          var label=connLabel(c,port.id);
-          var col=PORT_COLORS[port.type]||"#888";
+      <div onClick={function(){toggle(rowKey);}}
+        style={{display:"flex",alignItems:"center",gap:8,padding:"5px 14px",
+          borderBottom:"1px solid #1a1f26",cursor:"pointer"}}>
+        <div style={{width:13,height:13,border:"1px solid #30363d",borderRadius:3,flexShrink:0,
+          background:done?"#238636":"transparent",display:"flex",alignItems:"center",justifyContent:"center"}}>
+          {done&&<span style={{color:"#fff",fontSize:9,lineHeight:1}}>✓</span>}
+        </div>
+        {color&&<svg width={7} height={7} style={{flexShrink:0}}><circle cx={3.5} cy={3.5} r={3} fill={color}/></svg>}
+        <div style={{flex:1,minWidth:0}}>
+          <span style={{fontSize:11,color:done?"#444":"#e0e0e0",
+            textDecoration:done?"line-through":"none",
+            whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",display:"block"}}>{label}</span>
+          {sub&&<span style={{fontSize:9,color:done?"#333":"#555"}}>{sub}</span>}
+        </div>
+      </div>
+    );
+  }
+
+  return(
+    <div onMouseDown={function(e){e.stopPropagation();}} style={PANEL_STYLE}>
+      <div style={{display:"flex",alignItems:"center",padding:"10px 14px",borderBottom:"1px solid #30363d",flexShrink:0}}>
+        <span style={{fontWeight:"bold",fontSize:13,color:"#58a6ff",flex:1}}>📦 Packing List</span>
+        <button onClick={exportTxt}
+          style={{background:"#21262d",border:"1px solid #30363d",color:"#8b949e",
+            padding:"3px 10px",borderRadius:4,cursor:"pointer",fontSize:10,marginRight:8}}>⬇ .txt</button>
+        <button onClick={onClose} style={{background:"none",border:"none",color:"#666",cursor:"pointer",fontSize:18}}>×</button>
+      </div>
+      <div style={{overflowY:"auto",flex:1}}>
+        {placed.length===0&&(
+          <div style={{padding:"20px 14px",color:"#444",fontSize:11,textAlign:"center",fontStyle:"italic"}}>
+            No gear placed yet.
+          </div>
+        )}
+        {catKeys.length>0&&(
+          <div style={{padding:"5px 14px 3px",fontSize:9,color:"#555",fontWeight:"bold",letterSpacing:1,textTransform:"uppercase",background:"#0d1117",borderBottom:"1px solid #21262d"}}>
+            Gear · {placed.length} item{placed.length!==1?"s":""}
+          </div>
+        )}
+        {catKeys.map(function(cat){
           return(
-            <div key={port.id} style={{display:"flex",alignItems:"center",gap:10,
-              padding:"6px 14px",borderBottom:"1px solid #1a1f26"}}>
-              <svg width={8} height={8} style={{flexShrink:0}}>
-                <circle cx={4} cy={4} r={3} fill={label?col:"#333"} stroke={col} strokeWidth={label?0:1}/>
-              </svg>
-              <span style={{width:72,fontSize:11,color:"#8b949e",flexShrink:0}}>{port.label}</span>
-              {label
-                ? <span style={{fontSize:11,color:"#e0e0e0"}}>{label}</span>
-                : <span style={{fontSize:11,color:"#3a3a3a",fontStyle:"italic"}}>— unconnected</span>}
+            <div key={cat}>
+              <div style={{padding:"3px 14px 2px",fontSize:9,color:"#3a4a5a",fontWeight:"bold",letterSpacing:1,textTransform:"uppercase"}}>{cat}</div>
+              {byCategory[cat].map(function(item){
+                return <CheckRow key={item.pg.instanceId} rowKey={item.pg.instanceId}
+                  label={item.def.name} sub={item.def.wMM+"×"+item.def.dMM+"mm"}/>;
+              })}
             </div>
           );
         })}
+        {cables.length>0&&(
+          <>
+            <div style={{padding:"5px 14px 3px",fontSize:9,color:"#555",fontWeight:"bold",letterSpacing:1,textTransform:"uppercase",background:"#0d1117",borderTop:"1px solid #21262d",borderBottom:"1px solid #21262d",marginTop:4}}>
+              Cables · {cables.length} run{cables.length!==1?"s":""}
+            </div>
+            {audioCables.length>0&&(
+              <div style={{padding:"3px 14px 2px",fontSize:9,color:"#f97316",fontWeight:"bold"}}>
+                Audio — ~{totalAudioM.toFixed(1)}m total
+              </div>
+            )}
+            {audioCables.map(function(c,i){
+              return <CheckRow key={c.id} rowKey={"ac"+i} label={c.from+" → "+c.to}
+                sub={c.estM+"m"} color="#f97316"/>;
+            })}
+            {midiCables.length>0&&(
+              <div style={{padding:"3px 14px 2px",fontSize:9,color:"#a855f7",fontWeight:"bold",marginTop:2}}>
+                MIDI — ~{totalMidiM.toFixed(1)}m total
+              </div>
+            )}
+            {midiCables.map(function(c,i){
+              return <CheckRow key={c.id} rowKey={"mc"+i} label={c.from+" → "+c.to}
+                sub={c.estM+"m"} color="#a855f7"/>;
+            })}
+            <div style={{padding:"8px 14px",borderTop:"1px solid #21262d",fontSize:10,color:"#444",display:"flex",gap:16,marginTop:4}}>
+              <span>🎸 Audio: <span style={{color:"#f97316"}}>{totalAudioM.toFixed(1)}m</span></span>
+              <span>🎹 MIDI: <span style={{color:"#a855f7"}}>{totalMidiM.toFixed(1)}m</span></span>
+              <span style={{marginLeft:"auto",color:"#555"}}>{(totalAudioM+totalMidiM).toFixed(1)}m total</span>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── SIGNAL FLOW PANEL ─────────────────────────────────────────────────────────
+function SignalFlowPanel({selInst, selDef, conns, placed, allGear, onClose}){
+  if(!selInst||!selDef) return(
+    <div onMouseDown={function(e){e.stopPropagation();}}
+      style={{position:"absolute",top:14,right:14,width:290,background:"#161b22",
+        border:"1px solid #30363d",borderRadius:8,boxShadow:"0 8px 32px #000c",zIndex:25}}>
+      <div style={{display:"flex",alignItems:"center",padding:"10px 14px",borderBottom:"1px solid #30363d"}}>
+        <span style={{fontWeight:"bold",fontSize:13,color:"#58a6ff",flex:1}}>🔀 Signal Flow</span>
+        <button onClick={onClose} style={{background:"none",border:"none",color:"#666",cursor:"pointer",fontSize:18}}>×</button>
+      </div>
+      <div style={{padding:"20px 14px",color:"#444",fontSize:11,textAlign:"center",fontStyle:"italic"}}>
+        Select a gear item to trace its signal flow.
+      </div>
+    </div>
+  );
+
+  // Classify connections
+  var audioIn=[], audioOut=[], midiIn=[], midiOut=[];
+  conns.forEach(function(c){
+    var isSrc = c.srcInstance===selInst.instanceId;
+    var isDst = c.dstInstance===selInst.instanceId;
+    if(!isSrc&&!isDst) return;
+    var otherId  = isSrc?c.dstInstance:c.srcInstance;
+    var myPortId = isSrc?c.srcPort:c.dstPort;
+    var otherPortId = isSrc?c.dstPort:c.srcPort;
+    var otherPg  = placed.find(function(p){ return p.instanceId===otherId; });
+    var otherDef = otherPg?allGear.find(function(g){ return g.id===otherPg.gearId; }):null;
+    var myPort   = selDef.ports.find(function(p){ return p.id===myPortId; });
+    var otherPort= otherDef?otherDef.ports.find(function(p){ return p.id===otherPortId; }):null;
+    var item={connId:c.id, myPort:myPort, otherName:otherDef?otherDef.name:"?",
+      otherPort:otherPort, isSrc:isSrc,
+      otherColor:otherDef?otherDef.border:"#555"};
+    if(c.type==="audio"){ if(isSrc) audioOut.push(item); else audioIn.push(item); }
+    else                { if(isSrc) midiOut.push(item);  else midiIn.push(item);  }
+  });
+
+  var totalConns = audioIn.length+audioOut.length+midiIn.length+midiOut.length;
+
+  function ConnRow({item, typeColor}){
+    return(
+      <div style={{display:"flex",alignItems:"stretch",gap:0,
+        padding:"0",borderBottom:"1px solid #1a1f26",minHeight:44}}>
+        <div style={{width:3,background:typeColor,borderRadius:"0 0 0 0",flexShrink:0}}/>
+        <div style={{flex:1,padding:"7px 10px 7px 8px",display:"flex",flexDirection:"column",justifyContent:"center",gap:2}}>
+          {item.isSrc?(
+            <>
+              <div style={{display:"flex",alignItems:"center",gap:6}}>
+                <span style={{fontSize:9,color:"#555",flexShrink:0,minWidth:50,textAlign:"right"}}>
+                  {item.myPort?item.myPort.label:"out"}
+                </span>
+                <span style={{fontSize:10,color:typeColor,flexShrink:0}}>→</span>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:11,fontWeight:"bold",color:"#e0e0e0",
+                    whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{item.otherName}</div>
+                  <div style={{fontSize:9,color:"#555",whiteSpace:"nowrap"}}>
+                    {item.otherPort?item.otherPort.label:""}
+                  </div>
+                </div>
+                <div style={{width:7,height:7,borderRadius:"50%",border:"1.5px solid "+item.otherColor,background:"transparent",flexShrink:0}}/>
+              </div>
+            </>
+          ):(
+            <>
+              <div style={{display:"flex",alignItems:"center",gap:6}}>
+                <div style={{width:7,height:7,borderRadius:"50%",border:"1.5px solid "+item.otherColor,background:"transparent",flexShrink:0}}/>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:11,fontWeight:"bold",color:"#e0e0e0",
+                    whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{item.otherName}</div>
+                  <div style={{fontSize:9,color:"#555",whiteSpace:"nowrap"}}>
+                    {item.otherPort?item.otherPort.label:""}
+                  </div>
+                </div>
+                <span style={{fontSize:10,color:typeColor,flexShrink:0}}>→</span>
+                <span style={{fontSize:9,color:"#555",flexShrink:0,minWidth:50}}>
+                  {item.myPort?item.myPort.label:"in"}
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function Section({title, items, typeColor, dirIcon}){
+    if(!items.length) return null;
+    return(
+      <div>
+        <div style={{display:"flex",alignItems:"center",gap:6,
+          padding:"5px 14px 4px",background:"#0d1117",
+          borderTop:"1px solid #21262d",borderBottom:"1px solid #21262d"}}>
+          <div style={{width:8,height:8,borderRadius:1,background:typeColor,flexShrink:0}}/>
+          <span style={{fontSize:9,color:"#8b949e",fontWeight:"bold",letterSpacing:1,textTransform:"uppercase",flex:1}}>{title}</span>
+          <span style={{fontSize:9,color:"#444"}}>{dirIcon} {items.length}</span>
+        </div>
+        {items.map(function(item,i){ return <ConnRow key={item.connId+i} item={item} typeColor={typeColor}/>; })}
       </div>
     );
   }
 
   return(
     <div onMouseDown={function(e){e.stopPropagation();}}
-      style={{position:"absolute",top:14,left:"50%",transform:"translateX(-50%)",
-        width:380,maxHeight:"80%",background:"#161b22",border:"1px solid #30363d",
-        borderRadius:8,boxShadow:"0 8px 32px #000c",zIndex:30,
-        display:"flex",flexDirection:"column",overflow:"hidden"}}>
-      <div style={{display:"flex",alignItems:"center",padding:"10px 14px",borderBottom:"1px solid #30363d",flexShrink:0}}>
-        <div style={{flex:1}}>
-          <div style={{fontWeight:"bold",fontSize:13,color:"#58a6ff"}}>{mixerDef.name}</div>
-          <div style={{fontSize:10,color:"#555",marginTop:2}}>
-            {usedChs}/{channels.length} ch used · {usedPorts}/{totalPorts} ports connected
+      style={{position:"absolute",top:14,right:14,width:290,maxHeight:"82vh",
+        background:"#161b22",border:"1px solid #30363d",borderRadius:8,
+        boxShadow:"0 8px 32px #000c",zIndex:25,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+      {/* Header */}
+      <div style={{padding:"10px 14px",borderBottom:"1px solid #30363d",flexShrink:0}}>
+        <div style={{display:"flex",alignItems:"center"}}>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{fontWeight:"bold",fontSize:13,color:"#58a6ff",
+              whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{selDef.name}</div>
+            <div style={{fontSize:10,color:"#555",marginTop:1}}>
+              {totalConns} connection{totalConns!==1?"s":""}
+              {audioIn.length+audioOut.length>0&&<span style={{color:"#f97316",marginLeft:8}}>
+                ● {audioIn.length+audioOut.length} audio
+              </span>}
+              {midiIn.length+midiOut.length>0&&<span style={{color:"#a855f7",marginLeft:6}}>
+                ● {midiIn.length+midiOut.length} midi
+              </span>}
+            </div>
           </div>
+          <button onClick={onClose} style={{background:"none",border:"none",color:"#666",cursor:"pointer",fontSize:18,flexShrink:0}}>×</button>
         </div>
-        <button onClick={onClose} style={{background:"none",border:"none",color:"#666",cursor:"pointer",fontSize:18}}>×</button>
+        {/* Mini gear badge */}
+        <div style={{marginTop:8,padding:"5px 8px",borderRadius:5,
+          background:selDef.color,border:"1px solid "+selDef.border,
+          display:"inline-flex",alignItems:"center",gap:6}}>
+          <div style={{width:8,height:8,borderRadius:"50%",background:selDef.border}}/>
+          <span style={{fontSize:10,color:"#ccc",fontWeight:"bold"}}>{selDef.name}</span>
+          <span style={{fontSize:9,color:"#555"}}>{selDef.wMM}×{selDef.dMM}mm</span>
+        </div>
       </div>
+      {/* Connection list */}
       <div style={{overflowY:"auto",flex:1}}>
-        <Section title="Input Channels" ports={channels}/>
-        <Section title="Aux Sends"      ports={auxSends}/>
-        <Section title="Aux Returns"    ports={auxRets}/>
-        <Section title="Main Outputs"   ports={mains}/>
+        {totalConns===0&&(
+          <div style={{padding:"24px 14px",color:"#3a3a3a",fontSize:11,textAlign:"center",lineHeight:1.6}}>
+            No connections yet.<br/>
+            <span style={{color:"#2a2a2a"}}>Click ports on stage to wire up this gear.</span>
+          </div>
+        )}
+        <Section title="Audio In"       items={audioIn}  typeColor="#22c55e" dirIcon="←"/>
+        <Section title="Audio Out"      items={audioOut} typeColor="#f97316" dirIcon="→"/>
+        <Section title="MIDI In"        items={midiIn}   typeColor="#3b82f6" dirIcon="←"/>
+        <Section title="MIDI Out / Thru" items={midiOut} typeColor="#a855f7" dirIcon="→"/>
       </div>
     </div>
   );
 }
 
 // ── PORT LEGEND ───────────────────────────────────────────────────────────────
-function PortLegend(){
-  var entries=[["audio-in","Audio In"],["audio-out","Audio Out"],["midi-in","MIDI In"],["midi-out","MIDI Out"],["midi-thru","MIDI Thru"]];
+function PortLegend({customPortTypes}){
+  var entries=[["audio-in","Audio In"],["audio-out","Audio Out"],["midi-in","MIDI In"],["midi-out","MIDI Out"],["midi-thru","MIDI Thru"],["cv-in","CV In"],["cv-out","CV Out"]];
+  (customPortTypes||[]).forEach(function(cpt){entries.push([cpt.type,cpt.label]);});
   return(
     <div style={{display:"flex",gap:10,alignItems:"center"}}>
       {entries.map(function(te){var type=te[0],label=te[1];return(

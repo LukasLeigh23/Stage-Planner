@@ -30,22 +30,52 @@ function StagePlanner(){
   const [mouse,     setMouse]     = useState({x:0,y:0});
   const [mySetIds,  setMySetIds]  = useState(function(){
     var stored=lsGet("sp_mySetIds");
-    return stored ? new Set(stored) : new Set(GEAR_DB.map(function(g){return g.id;}));
+    var dbIds=GEAR_DB.map(function(g){return g.id;});
+    // Always include all GEAR_DB items so newly-added gear (e.g. Tascam) appears in toolbar
+    return stored ? new Set(dbIds.concat(stored)) : new Set(dbIds);
   });
   const [savedSets,    setSavedSets]    = useState(function(){ return lsGet("sp_savedSets") || []; });
   const [curSetName,   setCurSetName]   = useState(_as.curSetName || "Set 1");
   const [lastAutoTs,   setLastAutoTs]   = useState(_as.ts || null);
   const [sizeOverrides,setSizeOverrides]= useState(function(){ return lsGet("sp_sizeOverrides") || {}; });
+  const [notes,        setNotes]        = useState(function(){ return lsGet("sp_notes") || []; });
+  const [noteDrag,     setNoteDrag]     = useState(null); // {noteId, offX, offY} screen-space
+  const [showPacking,  setShowPacking]  = useState(false);
+  const [showSignalFlow,setShowSignalFlow]=useState(false);
 
   const stageRef=useRef(null);
   // Tracks structural state at last autosave to detect meaningful changes
   const lastSavedShape=useRef({placedLen:placed.length, connsLen:conns.length});
+
+  const [customPortTypes,setCustomPortTypes]=useState(function(){
+    return lsGet("sp_customPortTypes")||[];
+  });
 
   // ── Persist supporting state to localStorage on every change ──
   useEffect(function(){ lsSet("sp_savedSets",    savedSets);     }, [savedSets]);
   useEffect(function(){ lsSet("sp_customGear",   customGear);    }, [customGear]);
   useEffect(function(){ lsSet("sp_mySetIds",     [...mySetIds]); }, [mySetIds]);
   useEffect(function(){ lsSet("sp_sizeOverrides",sizeOverrides); }, [sizeOverrides]);
+  useEffect(function(){ lsSet("sp_notes",notes); }, [notes]);
+  useEffect(function(){ lsSet("sp_customPortTypes",customPortTypes); }, [customPortTypes]);
+
+  // ── Sync custom port type colours into PORT_COLORS / CONN_COLORS on load or change ──
+  useEffect(function(){
+    customPortTypes.forEach(function(cpt){
+      PORT_COLORS[cpt.type]=cpt.color;
+      CONN_COLORS[cpt.type]=cpt.color;
+    });
+  },[customPortTypes]);
+
+  const onAddCustomPortType=useCallback(function(cpt){
+    PORT_COLORS[cpt.type]=cpt.color;
+    CONN_COLORS[cpt.type]=cpt.color;
+    setCustomPortTypes(function(prev){return prev.concat(cpt);});
+  },[]);
+
+  const onDeleteCustomPortType=useCallback(function(typeKey){
+    setCustomPortTypes(function(prev){return prev.filter(function(c){return c.type!==typeKey;});});
+  },[]);
 
   // ── Autosave: triggers only when placed count or conn count changes ──
   useEffect(function(){
@@ -65,7 +95,12 @@ function StagePlanner(){
   const allGear=useMemo(function(){
     return [...GEAR_DB,...GEAR_LIBRARY,...customGear].map(function(g){
       var ov=sizeOverrides[g.id];
-      return ov ? {...g,wMM:ov.wMM,dMM:ov.dMM} : g;
+      if(!ov) return g;
+      var r=Object.assign({},g);
+      if(ov.wMM) r.wMM=ov.wMM;
+      if(ov.dMM) r.dMM=ov.dMM;
+      if(ov.ports) r.ports=ov.ports;
+      return r;
     });
   },[customGear,sizeOverrides]);
   const toolbarGear=useMemo(()=>allGear.filter(g=>mySetIds.has(g.id)),[allGear,mySetIds]);
@@ -103,7 +138,7 @@ function StagePlanner(){
 
   useEffect(()=>{
     const h=e=>{
-      if(e.key==="Escape"){setPending(null);setShowSearch(false);setShowMySet(false);setShowSets(false);}
+      if(e.key==="Escape"){setPending(null);setShowSearch(false);setShowMySet(false);setShowSets(false);setShowPacking(false);setShowSignalFlow(false);}
       if(e.key==="Backspace"&&selectedRef.current&&deleteSelectedRef.current){
         // Don't fire if user is typing in an input/textarea
         if(document.activeElement.tagName==="INPUT"||document.activeElement.tagName==="TEXTAREA") return;
@@ -124,6 +159,16 @@ function StagePlanner(){
   },[pan]);
 
   const onMouseMove=useCallback(e=>{
+    if(noteDrag){
+      setNotes(function(prev){ return prev.map(function(n){
+        if(n.id!==noteDrag.noteId) return n;
+        var rect=stageRef.current?stageRef.current.getBoundingClientRect():{left:0,top:0};
+        var sx=e.clientX-rect.left-noteDrag.offX;
+        var sy=e.clientY-rect.top-noteDrag.offY;
+        return {...n,xMM:(sx-pan.x)/scale,yMM:(sy-pan.y)/scale};
+      }); });
+      return;
+    }
     if(panState){
       const dx=e.clientX-panState.startX,dy=e.clientY-panState.startY;
       if(panState.moved||Math.hypot(dx,dy)>4){
@@ -148,9 +193,10 @@ function StagePlanner(){
       });
     }
     if(tbDrag) setTbDrag(t=>({...t,screenX:e.clientX,screenY:e.clientY}));
-  },[panState,dragging,tbDrag,toMM]);
+  },[panState,dragging,tbDrag,toMM,noteDrag,pan,scale]);
 
   const onMouseUp=useCallback(e=>{
+    if(noteDrag){setNoteDrag(null);return;}
     if(panState&&!panState.moved){setSelected(null);setPending(null);}
     setPanState(null);
     if(dragging){
@@ -197,7 +243,7 @@ function StagePlanner(){
       }
       setTbDrag(null);
     }
-  },[dragging,tbDrag,toMM,panState,allGear]);
+  },[dragging,tbDrag,toMM,panState,allGear,noteDrag]);
 
   const onGearDown=useCallback((e,instanceId)=>{
     if(e.button!==0) return;
@@ -227,10 +273,6 @@ function StagePlanner(){
       }
     } else {
       if(pending.instanceId===instanceId&&pending.portId===portId){setPending(null);return;}
-      if(!isCompatible(pending.portType,portType)){
-        flash(`❌ Incompatible: ${pending.portType} → ${portType}`);
-        setPending(null); return;
-      }
       const exists=conns.some(c=>
         (c.srcInstance===pending.instanceId&&c.srcPort===pending.portId&&c.dstInstance===instanceId&&c.dstPort===portId)||
         (c.srcInstance===instanceId&&c.srcPort===portId&&c.dstInstance===pending.instanceId&&c.dstPort===pending.portId)
@@ -272,19 +314,58 @@ function StagePlanner(){
 
   const onRotate=useCallback(function(delta){
     if(!selected) return;
-    setPlaced(function(prev){
-      return prev.map(function(pg){
-        if(pg.instanceId!==selected) return pg;
-        return {...pg, rotation:((pg.rotation||0)+delta+360)%360};
+    var selInst=placed.find(function(pg){return pg.instanceId===selected;});
+    var selDef=selInst?allGear.find(function(g){return g.id===selInst.gearId;}):null;
+    if(!selDef) return;
+    if(selDef.isRack){
+      // Rotate rack AND all mounted items around the rack's visual centre
+      var rackCx=selInst.xMM+selDef.wMM/2;
+      var rackCy=selInst.yMM+selDef.dMM/2;
+      var rad=delta*Math.PI/180;
+      var cos=Math.cos(rad),sin=Math.sin(rad);
+      setPlaced(function(prev){
+        return prev.map(function(pg){
+          if(pg.instanceId===selected)
+            return {...pg,rotation:((pg.rotation||0)+delta+360)%360};
+          if(pg.mountedIn&&pg.mountedIn.rackId===selected){
+            var md=allGear.find(function(g){return g.id===pg.gearId;});
+            if(!md) return pg;
+            var icx=pg.xMM+md.wMM/2, icy=pg.yMM+md.dMM/2;
+            var dx=icx-rackCx, dy=icy-rackCy;
+            var ndx=dx*cos-dy*sin, ndy=dx*sin+dy*cos;
+            return {...pg,
+              xMM:rackCx+ndx-md.wMM/2,
+              yMM:rackCy+ndy-md.dMM/2,
+              rotation:((pg.rotation||0)+delta+360)%360};
+          }
+          return pg;
+        });
       });
-    });
-  },[selected]);
+    } else {
+      setPlaced(function(prev){
+        return prev.map(function(pg){
+          if(pg.instanceId!==selected) return pg;
+          return {...pg,rotation:((pg.rotation||0)+delta+360)%360};
+        });
+      });
+    }
+  },[selected,placed,allGear]);
 
-  const onResize=useCallback(function(gearId,wMM,dMM){
+  const onResize=useCallback(function(gearId,wMM,dMM,ports){
     setSizeOverrides(function(prev){
       var next=Object.assign({},prev);
-      if(wMM&&dMM) next[gearId]={wMM:wMM,dMM:dMM};
-      else delete next[gearId];
+      if(wMM===null&&dMM===null&&ports===null){
+        delete next[gearId];
+      } else if(wMM&&dMM){
+        var entry={wMM:wMM,dMM:dMM};
+        if(ports!==undefined) entry.ports=ports;
+        else if(next[gearId]&&next[gearId].ports) entry.ports=next[gearId].ports;
+        next[gearId]=entry;
+      } else if(ports!==undefined&&ports!==null){
+        next[gearId]=Object.assign({},next[gearId]||{},{ports:ports});
+      } else {
+        delete next[gearId];
+      }
       return next;
     });
   },[]);
@@ -414,6 +495,7 @@ function StagePlanner(){
     return cmdsToSVG(cmds,x=>x*scale+pan.x,y=>y*scale+pan.y);
   },[pending,mouse,scale,pan]);
 
+
   return(
     <div style={{display:"flex",flexDirection:"column",width:"100vw",height:"100vh",
       background:"#0d1117",fontFamily:"monospace",color:"#e0e0e0",userSelect:"none"}}
@@ -423,7 +505,7 @@ function StagePlanner(){
       <div style={{display:"flex",alignItems:"center",gap:10,padding:"7px 14px",
         background:"#161b22",borderBottom:"1px solid #30363d",flexShrink:0,flexWrap:"wrap"}}>
         <span style={{fontWeight:"bold",fontSize:14,color:"#58a6ff"}}>🎛 Stage Planner</span>
-        <PortLegend/>
+        <PortLegend customPortTypes={customPortTypes}/>
         {pending&&(
           <span style={{fontSize:11,color:"#f0883e",background:"#2d1b00",padding:"2px 8px",borderRadius:4}}>
             🔌 Connecting {pending.portType} — click compatible port or ESC
@@ -437,21 +519,37 @@ function StagePlanner(){
               ● autosaved {new Date(lastAutoTs).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
             </span>}
           </span>
-          <button onClick={()=>{setShowMySet(s=>!s);setShowSearch(false);setShowSets(false);}}
-            style={{background:showMySet?"#1f3a60":"#21262d",border:`1px solid ${showMySet?"#58a6ff":"#30363d"}`,
+          <button onClick={function(){setShowMySet(function(s){return !s;});setShowSearch(false);setShowSets(false);setShowPacking(false);}}
+            style={{background:showMySet?"#1f3a60":"#21262d",border:"1px solid "+(showMySet?"#58a6ff":"#30363d"),
               color:"#58a6ff",padding:"4px 12px",borderRadius:6,cursor:"pointer",fontSize:11}}>
             📋 My Gear
           </button>
-          <button onClick={()=>{setShowSearch(s=>!s);setShowMySet(false);setShowSets(false);}}
-            style={{background:showSearch?"#1f3a60":"#21262d",border:`1px solid ${showSearch?"#58a6ff":"#30363d"}`,
+          <button onClick={function(){setShowSearch(function(s){return !s;});setShowMySet(false);setShowSets(false);setShowPacking(false);}}
+            style={{background:showSearch?"#1f3a60":"#21262d",border:"1px solid "+(showSearch?"#58a6ff":"#30363d"),
               color:"#58a6ff",padding:"4px 12px",borderRadius:6,cursor:"pointer",fontSize:11}}>
             🔍 Add Gear
           </button>
-          <button onClick={()=>{setShowSets(s=>!s);setShowMySet(false);setShowSearch(false);}}
-            style={{background:showSets?"#1f3a60":"#21262d",border:`1px solid ${showSets?"#58a6ff":"#30363d"}`,
+          <button onClick={function(){setShowSets(function(s){return !s;});setShowMySet(false);setShowSearch(false);setShowPacking(false);}}
+            style={{background:showSets?"#1f3a60":"#21262d",border:"1px solid "+(showSets?"#58a6ff":"#30363d"),
               color:"#58a6ff",padding:"4px 12px",borderRadius:6,cursor:"pointer",fontSize:11}}>
             💾 Sets
           </button>
+          <button onClick={function(){setShowPacking(function(s){return !s;});setShowSignalFlow(false);setShowSets(false);setShowMySet(false);setShowSearch(false);}}
+            style={{background:showPacking?"#1f3a60":"#21262d",border:"1px solid "+(showPacking?"#58a6ff":"#30363d"),
+              color:"#58a6ff",padding:"4px 12px",borderRadius:6,cursor:"pointer",fontSize:11}}>📦 Pack</button>
+          {(function(){
+            function isMixerDef(d){return d&&(d.category==="Mixer"||(d.ports&&d.ports.some(function(p){return /^ch/.test(p.id);}))||(d.name&&/mixer|tascam|mackie|behringer|allen.?heath|yamaha|soundcraft|midas/i.test(d.name)));}
+            var target=null;
+            if(selected){var si=placed.find(function(pg){return pg.instanceId===selected;});if(isMixerDef(si&&allGear.find(function(g){return g.id===si.gearId;}))){target=si;}}
+            if(!target){target=placed.find(function(pg){return isMixerDef(allGear.find(function(g){return g.id===pg.gearId;}));});}
+            if(!target) return null;
+            return(
+              <button onClick={function(){setMixerDiagram(target.instanceId);}}
+                style={{background:mixerDiagram===target.instanceId?"#1f3a60":"#21262d",
+                  border:"1px solid "+(mixerDiagram===target.instanceId?"#58a6ff":"#30363d"),
+                  color:"#58a6ff",padding:"4px 12px",borderRadius:6,cursor:"pointer",fontSize:11}}>📊 Channels</button>
+            );
+          })()}
           <button onClick={onOptimise}
             style={{background:"#21262d",border:"1px solid #30363d",color:"#58a6ff",
               padding:"4px 12px",borderRadius:6,cursor:"pointer",fontSize:11}}>✨ Optimise</button>
@@ -461,7 +559,7 @@ function StagePlanner(){
           {selected&&(()=>{
             const selInst=placed.find(pg=>pg.instanceId===selected);
             const selDef=selInst?allGear.find(g=>g.id===selInst.gearId):null;
-            const isMixer=selDef&&selDef.category==="Mixer";
+            const isMixer=selDef&&(selDef.category==="Mixer"||(selDef.ports&&selDef.ports.some(function(p){return /^ch\d/.test(p.id);}))||(selDef.name&&/mixer|tascam|mackie|behringer|allen.?heath|yamaha|soundcraft|midas/i.test(selDef.name)));
             const isMounted=!!(selInst&&selInst.mountedIn);
             const isRackItem=!!(selDef&&selDef.isRack);
             const rot=selInst?(selInst.rotation||0):0;
@@ -478,10 +576,27 @@ function StagePlanner(){
                         padding:"4px 8px",borderRadius:6,cursor:"pointer",fontSize:13}}>↻</button>
                   </>
                 )}
+                {isRackItem&&(
+                  <>
+                    <button onClick={()=>onRotate(-5)}
+                      style={{background:"#21262d",border:"1px solid #30363d",color:"#8b949e",
+                        padding:"4px 8px",borderRadius:6,cursor:"pointer",fontSize:13}}>↺</button>
+                    <span style={{fontSize:10,color:"#555",minWidth:28,textAlign:"center"}}>{rot}°</span>
+                    <button onClick={()=>onRotate(5)}
+                      style={{background:"#21262d",border:"1px solid #30363d",color:"#8b949e",
+                        padding:"4px 8px",borderRadius:6,cursor:"pointer",fontSize:13}}>↻</button>
+                  </>
+                )}
                 {isMounted&&(
                   <span style={{fontSize:10,color:"#58a6ff",background:"#1f3a60",
                     padding:"2px 8px",borderRadius:4}}>📦 In rack — drag to eject</span>
                 )}
+                <button onClick={function(){setShowSignalFlow(function(s){return !s;});setShowPacking(false);}}
+                  style={{background:showSignalFlow?"#1f2a3a":"#21262d",
+                    border:"1px solid "+(showSignalFlow?"#58a6ff":"#30363d"),
+                    color:"#58a6ff",padding:"4px 12px",borderRadius:6,cursor:"pointer",fontSize:11}}>
+                  🔀 Signal Flow
+                </button>
                 {isMixer&&(
                   <button onClick={()=>setMixerDiagram(selected)}
                     style={{background:"#1f3a60",border:"1px solid #58a6ff",color:"#58a6ff",
@@ -503,7 +618,12 @@ function StagePlanner(){
       <div ref={stageRef} style={{flex:1,position:"relative",overflow:"hidden",
         cursor:(panState&&panState.moved)?"grabbing":dragging?"grabbing":"default"}}
         onMouseDown={onStageMDown}>
-        <svg width="100%" height="100%" style={{display:"block"}}>
+        <svg width="100%" height="100%" style={{display:"block"}}
+          onDoubleClick={function(e){
+            var rect=stageRef.current?stageRef.current.getBoundingClientRect():{left:0,top:0};
+            var mm={x:(e.clientX-rect.left-pan.x)/scale,y:(e.clientY-rect.top-pan.y)/scale};
+            setNotes(function(prev){return [...prev,{id:"n"+Date.now(),xMM:mm.x,yMM:mm.y,text:"",color:"#2a2200"}];});
+          }}>
           <defs>
             <pattern id="g100" width={100*scale} height={100*scale} patternUnits="userSpaceOnUse"
               x={pan.x%(100*scale)} y={pan.y%(100*scale)}>
@@ -513,6 +633,19 @@ function StagePlanner(){
               x={pan.x%(500*scale)} y={pan.y%(500*scale)}>
               <path d={`M${500*scale} 0 L0 0 0 ${500*scale}`} fill="none" stroke="#252a3a" strokeWidth="1"/>
             </pattern>
+            {/* Signal flow arrowhead markers */}
+            <marker id="arrowAudio" markerWidth={9} markerHeight={9} refX={7} refY={4.5} orient="auto">
+              <path d="M0,1 L0,8 L8,4.5 z" fill="#f97316" opacity={0.85}/>
+            </marker>
+            <marker id="arrowMidi" markerWidth={9} markerHeight={9} refX={7} refY={4.5} orient="auto">
+              <path d="M0,1 L0,8 L8,4.5 z" fill="#a855f7" opacity={0.85}/>
+            </marker>
+            <marker id="arrowCV" markerWidth={9} markerHeight={9} refX={7} refY={4.5} orient="auto">
+              <path d="M0,1 L0,8 L8,4.5 z" fill="#eab308" opacity={0.85}/>
+            </marker>
+            <marker id="arrowCustom" markerWidth={9} markerHeight={9} refX={7} refY={4.5} orient="auto">
+              <path d="M0,1 L0,8 L8,4.5 z" fill="#e0e0e0" opacity={0.85}/>
+            </marker>
           </defs>
           <rect width="100%" height="100%" fill="url(#g100)"/>
           <rect width="100%" height="100%" fill="url(#g500)" opacity="0.8"/>
@@ -558,7 +691,7 @@ function StagePlanner(){
 
           {/* PENDING preview */}
           {pendingPreview&&(()=>{
-            const col=CONN_COLORS[pending.portType.startsWith("audio")?"audio":"midi"];
+            const col=CONN_COLORS[pending.portType.startsWith("audio")?"audio":pending.portType.startsWith("cv")?"cv":"midi"];
             return(
               <path d={pendingPreview} fill="none" stroke={col}
                 strokeWidth={2} strokeDasharray="6,4" opacity={0.75}/>
@@ -573,8 +706,13 @@ function StagePlanner(){
             const w=def.wMM*scale, h=def.dMM*scale;
             const isSel=selected===pg.instanceId;
             const topH=RACK_TOP_MM*scale, uH=RACK_U*scale;
+            const rackRot=pg.rotation||0;
+            const rcx=x+w/2, rcy=y+h/2;
+            const rackTransform=rackRot?`rotate(${rackRot},${rcx},${rcy})`:undefined;
             return(
-              <g key={pg.instanceId} style={{cursor:(dragging&&dragging.instanceId===pg.instanceId)?"grabbing":"grab"}}>
+              <g key={pg.instanceId} transform={rackTransform}
+                style={{cursor:(dragging&&dragging.instanceId===pg.instanceId)?"grabbing":"grab"}}
+                onDoubleClick={function(e){e.stopPropagation();}}>
                 {isSel&&<rect x={x-4} y={y-4} width={w+8} height={h+8} fill="none"
                   stroke="#58a6ff" strokeWidth={2} rx={3} opacity={0.5}/>}
                 <rect x={x} y={y} width={w} height={h}
@@ -598,6 +736,11 @@ function StagePlanner(){
                 <text x={x+w/2} y={y+topH/2} textAnchor="middle" dominantBaseline="middle"
                   fill="#3a4a5a" fontSize={9} fontFamily="monospace"
                   style={{pointerEvents:"none"}}>{def.name}</text>
+                {rackRot!==0&&(
+                  <text x={x+w-4} y={y+12} textAnchor="end" dominantBaseline="middle"
+                    fill="#58a6ff" fontSize={8} fontFamily="monospace"
+                    style={{pointerEvents:"none"}}>{rackRot}°</text>
+                )}
               </g>
             );
           })}
@@ -613,11 +756,11 @@ function StagePlanner(){
             const w=dispW, h=dispH;
             const fs=Math.max(7,Math.min(14,w/(Math.max(def.name.length,1)*0.7)));
             const isSel=selected===pg.instanceId;
-            const rot=isMounted?0:(pg.rotation||0);
+            const rot=pg.rotation||0;
             const cx=x+w/2, cy=y+h/2;
             const rotTransform=rot?`rotate(${rot},${cx},${cy})`:undefined;
             return(
-              <g key={pg.instanceId}>
+              <g key={pg.instanceId} onDoubleClick={function(e){e.stopPropagation();}}>
                 {/* Rotated body: rect + labels */}
                 <g transform={rotTransform}
                   style={{cursor:(dragging&&dragging.instanceId===pg.instanceId)?"grabbing":"grab"}}>
@@ -653,7 +796,7 @@ function StagePlanner(){
                   const px=pos.x*scale+pan.x,py=pos.y*scale+pan.y;
                   const col=PORT_COLORS[port.type]||"#888";
                   const isActive=pending&&pending.instanceId===pg.instanceId&&pending.portId===port.id;
-                  const canLink=pending&&isCompatible(pending.portType,port.type)&&pending.instanceId!==pg.instanceId;
+                  const canLink=pending&&pending.instanceId!==pg.instanceId;
                   return(
                     <g key={port.id}>
                       {canLink&&<circle cx={px} cy={py} r={10} fill={col} opacity={0.18}/>}
@@ -689,6 +832,60 @@ function StagePlanner(){
             );
           })}
 
+          {/* SIGNAL FLOW OVERLAY */}
+          {showSignalFlow&&selected&&(()=>{
+            var selInst=placed.find(function(pg){return pg.instanceId===selected;});
+            if(!selInst) return null;
+            var flowConns=conns.filter(function(c){return c.srcInstance===selected||c.dstInstance===selected;});
+            var connectedIds=new Set([selected]);
+            flowConns.forEach(function(c){connectedIds.add(c.srcInstance);connectedIds.add(c.dstInstance);});
+            var obs=getObstacles([selected]);
+            return(
+              <g style={{pointerEvents:"none"}}>
+                {/* Dim non-connected gear */}
+                {placed.map(function(pg){
+                  if(connectedIds.has(pg.instanceId)) return null;
+                  var def=allGear.find(function(g){return g.id===pg.gearId;}); if(!def) return null;
+                  var x=pg.xMM*scale+pan.x,y=pg.yMM*scale+pan.y;
+                  var w=(pg.mountedIn?RACK_INNER_W:def.wMM)*scale,h=(pg.mountedIn?(def.rackU||1)*RACK_U:def.dMM)*scale;
+                  return<rect key={pg.instanceId} x={x} y={y} width={w} height={h} fill="#0d1117" opacity={0.75} rx={2}/>;
+                })}
+                {/* Glow paths with arrows on traced connections */}
+                {flowConns.map(function(c){
+                  var si=placed.find(function(pg){return pg.instanceId===c.srcInstance;});
+                  var di=placed.find(function(pg){return pg.instanceId===c.dstInstance;});
+                  if(!si||!di) return null;
+                  var sd=allGear.find(function(g){return g.id===si.gearId;}),dd=allGear.find(function(g){return g.id===di.gearId;});
+                  if(!sd||!dd) return null;
+                  var sp_=sd.ports.find(function(p){return p.id===c.srcPort;}),dp_=dd.ports.find(function(p){return p.id===c.dstPort;});
+                  if(!sp_||!dp_) return null;
+                  var sp=getPortPos(si,sp_,allGear),dp2=getPortPos(di,dp_,allGear);
+                  var pts=orthoRoute(sp.x,sp.y,sp_.edge,dp2.x,dp2.y,dp_.edge,obs);
+                  var cmds=makePathCmds(pts,10);
+                  var svgPath=cmdsToSVG(cmds,function(x){return x*scale+pan.x;},function(y){return y*scale+pan.y;});
+                  var col=CONN_COLORS[c.type];
+                  var markerId=c.type==="audio"?"url(#arrowAudio)":c.type==="cv"?"url(#arrowCV)":c.type==="midi"?"url(#arrowMidi)":"url(#arrowCustom)";
+                  return(
+                    <g key={c.id}>
+                      <path d={svgPath} fill="none" stroke={col} strokeWidth={14} opacity={0.06}/>
+                      <path d={svgPath} fill="none" stroke={col} strokeWidth={7} opacity={0.12}/>
+                      <path d={svgPath} fill="none" stroke={col} strokeWidth={2.5} opacity={0.95} markerEnd={markerId}/>
+                    </g>
+                  );
+                })}
+                {/* Bright border on connected gear */}
+                {placed.map(function(pg){
+                  if(!connectedIds.has(pg.instanceId)||pg.instanceId===selected) return null;
+                  var def=allGear.find(function(g){return g.id===pg.gearId;}); if(!def) return null;
+                  var x=pg.xMM*scale+pan.x,y=pg.yMM*scale+pan.y;
+                  var w=(pg.mountedIn?RACK_INNER_W:def.wMM)*scale,h=(pg.mountedIn?(def.rackU||1)*RACK_U:def.dMM)*scale;
+                  return<rect key={pg.instanceId} x={x-2} y={y-2} width={w+4} height={h+4} fill="none"
+                    stroke="#58a6ff" strokeWidth={1.5} rx={3} opacity={0.6}/>;
+                })}
+              </g>
+            );
+          })()}
+
           {/* Tooltip */}
           {tooltip&&(
             <g>
@@ -709,6 +906,59 @@ function StagePlanner(){
               style={{pointerEvents:"none"}}/>;
           })()}
         </svg>
+
+        {/* STICKY NOTES */}
+        {notes.map(function(note){
+          var sx=note.xMM*scale+pan.x, sy=note.yMM*scale+pan.y;
+          var NOTE_COLORS={
+            "#2a2200":"#b8860b","#2a0d15":"#e91e63","#0d2225":"#00bcd4","#1a0d24":"#9c27b0"
+          };
+          var accent=NOTE_COLORS[note.color]||"#b8860b";
+          return(
+            <div key={note.id}
+              style={{position:"absolute",left:sx,top:sy,width:160,minHeight:90,
+                background:note.color,border:"1px solid "+accent,borderRadius:5,
+                boxShadow:"0 4px 14px #000a",zIndex:20,display:"flex",flexDirection:"column",
+                fontSize:11,fontFamily:"monospace"}}>
+              {/* drag handle + controls */}
+              <div style={{display:"flex",alignItems:"center",gap:4,padding:"3px 5px",
+                background:"rgba(0,0,0,0.25)",borderRadius:"4px 4px 0 0",cursor:"grab",userSelect:"none"}}
+                onMouseDown={function(e){
+                  e.stopPropagation();
+                  var rect=stageRef.current?stageRef.current.getBoundingClientRect():{left:0,top:0};
+                  var offX=e.clientX-rect.left-sx, offY=e.clientY-rect.top-sy;
+                  setNoteDrag({noteId:note.id,offX:offX,offY:offY});
+                }}>
+                <span style={{flex:1,fontSize:9,color:accent,letterSpacing:1}}>✎ NOTE</span>
+                {/* colour swatches */}
+                {["#2a2200","#2a0d15","#0d2225","#1a0d24"].map(function(col){
+                  return(
+                    <div key={col} onClick={function(e){e.stopPropagation();
+                      setNotes(function(prev){return prev.map(function(n){return n.id===note.id?{...n,color:col}:n;});});}}
+                      style={{width:8,height:8,borderRadius:"50%",background:NOTE_COLORS[col]||col,cursor:"pointer",
+                        outline:note.color===col?"2px solid #fff":"none",outlineOffset:1}}/>
+                  );
+                })}
+                <span onClick={function(e){e.stopPropagation();
+                  setNotes(function(prev){return prev.filter(function(n){return n.id!==note.id;});});}}
+                  style={{cursor:"pointer",color:"#888",fontSize:13,lineHeight:1,padding:"0 1px"}}>×</span>
+              </div>
+              {/* textarea */}
+              <textarea
+                value={note.text}
+                placeholder="Type a note…"
+                onChange={function(e){
+                  var val=e.target.value;
+                  setNotes(function(prev){return prev.map(function(n){return n.id===note.id?{...n,text:val}:n;});});
+                }}
+                onMouseDown={function(e){e.stopPropagation();}}
+                onClick={function(e){e.stopPropagation();}}
+                style={{flex:1,background:"transparent",border:"none",resize:"none",
+                  color:"#ddd",padding:"6px 7px",fontSize:11,fontFamily:"monospace",
+                  outline:"none",minHeight:60,lineHeight:1.4}}/>
+            </div>
+          );
+        })}
 
         {/* Optimisation panel */}
         {showSugg&&(
@@ -731,13 +981,35 @@ function StagePlanner(){
         {/* Mixer diagram panel */}
         {mixerDiagram&&(()=>{
           const mixInst=placed.find(pg=>pg.instanceId===mixerDiagram);
-          const mixDef=mixInst?allGear.find(g=>g.id===mixInst.gearId):null;
-          if(!mixInst||!mixDef) return null;
+          const mixDefRaw=mixInst?allGear.find(g=>g.id===mixInst.gearId):null;
+          if(!mixInst||!mixDefRaw) return null;
+          var mixDef=mixDefRaw;
+          if(!mixDefRaw.ports.some(function(p){return /^ch/.test(p.id);})){
+            var fallback=allGear.find(function(g){return g.name===mixDefRaw.name&&g.ports&&g.ports.some(function(p){return /^ch/.test(p.id);});});
+            if(fallback) mixDef=fallback;
+          }
           return(
             <MixerDiagramPanel
-              mixerInst={mixInst} mixerDef={mixDef}
+              mixerInst={mixInst} mixerDef={mixDef} mixerDefActual={mixDefRaw}
               conns={conns} placed={placed} allGear={allGear}
               onClose={()=>setMixerDiagram(null)}/>
+          );
+        })()}
+
+        {/* Packing list */}
+        {showPacking&&(
+          <PackingListPanel placed={placed} conns={conns} allGear={allGear}
+            onClose={function(){setShowPacking(false);}}/>
+        )}
+
+        {/* Signal flow */}
+        {showSignalFlow&&(()=>{
+          var selInst=placed.find(function(pg){return pg.instanceId===selected;});
+          var selDef=selInst?allGear.find(function(g){return g.id===selInst.gearId;}):null;
+          return(
+            <SignalFlowPanel selInst={selInst} selDef={selDef}
+              conns={conns} placed={placed} allGear={allGear}
+              onClose={function(){setShowSignalFlow(false);}}/>
           );
         })()}
 
@@ -756,6 +1028,9 @@ function StagePlanner(){
             onSelectAll={()=>setMySetIds(new Set(allGear.map(g=>g.id)))}
             onDeselectAll={()=>setMySetIds(new Set())}
             onResize={onResize} sizeOverrides={sizeOverrides}
+            customPortTypes={customPortTypes}
+            onAddCustomPortType={onAddCustomPortType}
+            onDeleteCustomPortType={onDeleteCustomPortType}
             onClose={()=>setShowMySet(false)}/>
         )}
 
